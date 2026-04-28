@@ -1,0 +1,213 @@
+# ============================================================
+# VMP 漏洞管理平台 - Docker Compose 配置
+# 生产环境一键部署
+# ============================================================
+version: "3.9"
+
+services:
+  # ── PostgreSQL ───────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: vmp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vmp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vmp_secure_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-vmp}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vmp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - vmp-network
+
+  # ── Redis ───────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: vmp-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - vmp-network
+
+  # ── Elasticsearch ───────────────────────────────────────
+  elasticsearch:
+    image: elasticsearch:8.16.0
+    container_name: vmp-elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - ELASTICSEARCH_PORT=${ES_PORT:-9200}
+    ports:
+      - "${ES_PORT:-9200}:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - vmp-network
+
+  # ── Backend ─────────────────────────────────────────────
+  backend:
+    build:
+      context: ./vmp-backend
+      dockerfile: Dockerfile
+    container_name: vmp-backend
+    restart: unless-stopped
+    environment:
+      - DEBUG=false
+      - ENV=production
+      - HOST=0.0.0.0
+      - PORT=8000
+      # PostgreSQL
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-vmp}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-vmp_secure_password_change_me}
+      - POSTGRES_DB=${POSTGRES_DB:-vmp}
+      # Redis
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      # JWT
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - JWT_ACCESS_TOKEN_EXPIRE_MINUTES=${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      - JWT_REFRESH_TOKEN_EXPIRE_DAYS=${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      # 飞书
+      - FEISHU_APP_ID=${FEISHU_APP_ID}
+      - FEISHU_APP_SECRET=${FEISHU_APP_SECRET}
+      - FEISHU_REDIRECT_URI=${FEISHU_REDIRECT_URI:-http://localhost/auth/callback}
+      # Elasticsearch
+      - ES_HOST=http://elasticsearch:9200
+      - ES_INDEX_PREFIX=vmp
+      # 日志
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_FORMAT=json
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - vmp-network
+
+  # ── Celery Worker ───────────────────────────────────────
+  celery-worker:
+    build:
+      context: ./vmp-backend
+      dockerfile: Dockerfile
+    container_name: vmp-celery-worker
+    restart: unless-stopped
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+    environment:
+      - DEBUG=false
+      - ENV=production
+      # PostgreSQL
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-vmp}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-vmp_secure_password_change_me}
+      - POSTGRES_DB=${POSTGRES_DB:-vmp}
+      # Redis
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      # Elasticsearch
+      - ES_HOST=http://elasticsearch:9200
+      - ES_INDEX_PREFIX=vmp
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    depends_on:
+      - postgres
+      - redis
+      - elasticsearch
+    networks:
+      - vmp-network
+
+  # ── Celery Beat ─────────────────────────────────────────
+  celery-beat:
+    build:
+      context: ./vmp-backend
+      dockerfile: Dockerfile
+    container_name: vmp-celery-beat
+    restart: unless-stopped
+    command: celery -A app.tasks.celery_app beat --loglevel=info
+    environment:
+      - DEBUG=false
+      - ENV=production
+      # PostgreSQL
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-vmp}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-vmp_secure_password_change_me}
+      - POSTGRES_DB=${POSTGRES_DB:-vmp}
+      # Redis
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - vmp-network
+
+  # ── Frontend ────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./vmp-frontend
+      dockerfile: Dockerfile
+      args:
+        - VITE_API_BASE_URL=/api/v1
+        - VITE_APP_TITLE=${APP_TITLE:-VMP漏洞管理平台}
+    container_name: vmp-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    depends_on:
+      - backend
+    networks:
+      - vmp-network
+
+networks:
+  vmp-network:
+    driver: bridge
+
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+  esdata:
+    driver: local

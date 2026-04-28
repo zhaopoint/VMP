@@ -1,0 +1,54 @@
+# ============================================================
+# VMP 漏洞管理平台 - 生产环境 .gitignore
+# ============================================================
+
+# 环境变量 (包含敏感信息)
+.env
+.env.local
+.env.production
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+ENV/
+.venv/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+.npm
+.yarn
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# 测试
+.coverage
+htmlcov/
+.pytest_cache/
+
+# 日志
+*.log
+logs/
+
+# Docker 数据卷
+pgdata/
+redisdata/
+esdata/
+
+# 临时文件
+*.tmp
+*.bak
+*.swp
