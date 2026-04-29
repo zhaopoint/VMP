@@ -6,7 +6,7 @@
 services:
   # ── PostgreSQL ───────────────────────────────────────────
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     container_name: vmp-postgres
     restart: unless-stopped
     environment:
@@ -27,7 +27,7 @@ services:
 
   # ── Redis ───────────────────────────────────────────────
   redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:-redis:7-alpine}
     container_name: vmp-redis
     restart: unless-stopped
     command: redis-server --appendonly yes
@@ -45,7 +45,7 @@ services:
 
   # ── Elasticsearch ───────────────────────────────────────
   elasticsearch:
-    image: elasticsearch:8.16.0
+    image: ${ES_IMAGE:-elasticsearch:8.16.0}
     container_name: vmp-elasticsearch
     restart: unless-stopped
     environment:
